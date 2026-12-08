@@ -9,8 +9,10 @@ from aiogram.enums import ParseMode
 from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.bot.handlers import accounts, demo, excel, onboarding, report, start
+from src.api.webhooks import router as webhooks_router
+from src.bot.handlers import accounts, billing, demo, excel, onboarding, report, start
 from src.bot.middlewares.db import DbSessionMiddleware
+from src.bot.middlewares.subscription import SubscriptionCheckMiddleware
 from src.config import Settings, get_settings
 from src.core.logging import configure_logging
 from src.db.session import build_engine, build_sessionmaker
@@ -20,8 +22,10 @@ from src.scheduler import lifespan_scheduler
 def build_dispatcher(session_factory: async_sessionmaker[AsyncSession]) -> Dispatcher:
     dp = Dispatcher()
     dp.update.outer_middleware(DbSessionMiddleware(session_factory))
+    dp.update.outer_middleware(SubscriptionCheckMiddleware(session_factory))
     dp.include_router(start.router)
     dp.include_router(demo.router)
+    dp.include_router(billing.router)
     dp.include_router(onboarding.router)
     dp.include_router(accounts.router)
     dp.include_router(excel.router)
@@ -47,6 +51,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.dp = dp
         app.state.engine = engine
         app.state.session_factory = session_factory
+        app.state.settings = resolved
 
         polling_task: asyncio.Task[None] | None = None
         scheduler_cm: Any = None
@@ -70,6 +75,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await engine.dispose()
 
     app = FastAPI(title="Ozon Profit Guard", lifespan=lifespan)
+    app.include_router(webhooks_router)
 
     @app.get("/health")
     async def health() -> dict[str, str]:
