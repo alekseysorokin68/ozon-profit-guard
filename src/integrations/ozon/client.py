@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 import httpx
@@ -15,6 +16,11 @@ from tenacity import (
 from src.core.exceptions import OzonApiError, OzonAuthError
 from src.integrations.ozon.mapper import ProductDraft, draft_from_list_item, merge_catalog
 from src.integrations.ozon.schemas import (
+    FinanceDateFilter,
+    FinanceOperation,
+    FinanceTransactionFilter,
+    FinanceTransactionRequest,
+    FinanceTransactionResponse,
     OzonErrorResponse,
     ProductInfoRequest,
     ProductInfoResponse,
@@ -25,6 +31,10 @@ from src.integrations.ozon.schemas import (
 _RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504})
 _PAGE_SIZE = 1000
 _MAX_PAGES = 50
+_FINANCE_PAGE_SIZE = 1000
+_FINANCE_MAX_PAGES = 100
+# Phase 3.0: verified current Seller API path (v1 is legacy; both on gateway).
+FINANCE_TRANSACTIONS_PATH = "/v3/finance/transaction/list"
 
 
 def _is_retryable(exc: BaseException) -> bool:
@@ -159,6 +169,32 @@ class OzonClient:
             infos.extend(ProductInfoResponse.model_validate(info_data).result)
 
         return merge_catalog(items, infos)
+
+    async def fetch_transactions(
+        self,
+        date_from: datetime,
+        date_to: datetime,
+    ) -> list[FinanceOperation]:
+        """Fetch all finance operations for [date_from, date_to] with pagination."""
+        operations: list[FinanceOperation] = []
+        page = 1
+        page_count = 1
+        for _ in range(_FINANCE_MAX_PAGES):
+            body = FinanceTransactionRequest(
+                filter=FinanceTransactionFilter(
+                    date=FinanceDateFilter(**{"from": date_from, "to": date_to})
+                ),
+                page=page,
+                page_size=_FINANCE_PAGE_SIZE,
+            ).model_dump(mode="json", exclude_none=True)
+            data = await self._post(FINANCE_TRANSACTIONS_PATH, body)
+            parsed = FinanceTransactionResponse.model_validate(data)
+            operations.extend(parsed.result.operations)
+            page_count = max(parsed.result.page_count, 1)
+            if page >= page_count or not parsed.result.operations:
+                break
+            page += 1
+        return operations
 
 
 def _safe_json(response: httpx.Response) -> object:
