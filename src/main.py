@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
@@ -8,11 +9,12 @@ from aiogram.enums import ParseMode
 from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.bot.handlers import accounts, demo, excel, onboarding, start
+from src.bot.handlers import accounts, demo, excel, onboarding, report, start
 from src.bot.middlewares.db import DbSessionMiddleware
 from src.config import Settings, get_settings
 from src.core.logging import configure_logging
 from src.db.session import build_engine, build_sessionmaker
+from src.scheduler import lifespan_scheduler
 
 
 def build_dispatcher(session_factory: async_sessionmaker[AsyncSession]) -> Dispatcher:
@@ -23,6 +25,7 @@ def build_dispatcher(session_factory: async_sessionmaker[AsyncSession]) -> Dispa
     dp.include_router(onboarding.router)
     dp.include_router(accounts.router)
     dp.include_router(excel.router)
+    dp.include_router(report.router)
     return dp
 
 
@@ -46,12 +49,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.session_factory = session_factory
 
         polling_task: asyncio.Task[None] | None = None
+        scheduler_cm: Any = None
         if resolved.env.lower() != "test":
             polling_task = asyncio.create_task(dp.start_polling(bot))
+            scheduler_cm = lifespan_scheduler(session_factory, bot, resolved)
+            await scheduler_cm.__aenter__()
 
         try:
             yield
         finally:
+            if scheduler_cm is not None:
+                await scheduler_cm.__aexit__(None, None, None)
             if polling_task is not None:
                 polling_task.cancel()
                 try:
@@ -81,9 +89,13 @@ async def run_polling() -> None:
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
     dp = build_dispatcher(session_factory)
+    scheduler = None
     try:
-        await dp.start_polling(bot)
+        async with lifespan_scheduler(session_factory, bot, settings) as sched:
+            scheduler = sched
+            await dp.start_polling(bot)
     finally:
+        _ = scheduler
         await bot.session.close()
         await engine.dispose()
 

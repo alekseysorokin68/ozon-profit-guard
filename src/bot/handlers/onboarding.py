@@ -9,7 +9,6 @@ from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, FSInputFile, Message
 from sqlalchemy import func, select
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.bot.keyboards import excel_later_kb, main_menu_kb, skip_name_kb, tax_kb
@@ -21,6 +20,7 @@ from src.db.models import OzonAccount, Product, User
 from src.integrations.ozon.client import OzonClient
 from src.integrations.ozon.mapper import ProductDraft
 from src.services.excel_service import CogsTemplateRow, generate_cogs_template_async
+from src.services.sync_service import upsert_products
 
 router = Router(name="onboarding")
 
@@ -37,35 +37,6 @@ async def _account_count(session: AsyncSession, user_id: int) -> int:
         select(func.count()).select_from(OzonAccount).where(OzonAccount.user_id == user_id)
     )
     return int(result.scalar_one())
-
-
-async def _upsert_products(
-    session: AsyncSession,
-    account_id: int,
-    drafts: list[ProductDraft],
-) -> None:
-    for draft in drafts:
-        stmt = (
-            pg_insert(Product)
-            .values(
-                account_id=account_id,
-                ozon_product_id=draft.ozon_product_id,
-                sku=draft.sku,
-                offer_id=draft.offer_id,
-                name=draft.name,
-                current_price=draft.current_price,
-            )
-            .on_conflict_do_update(
-                constraint="uq_products_account_sku",
-                set_={
-                    "ozon_product_id": draft.ozon_product_id,
-                    "offer_id": draft.offer_id,
-                    "name": draft.name,
-                    "current_price": draft.current_price,
-                },
-            )
-        )
-        await session.execute(stmt)
 
 
 async def _send_cogs_excel(
@@ -234,7 +205,7 @@ async def on_api_key(
     async with OzonClient(settings.ozon_api_base, client_id, api_key) as client:
         try:
             drafts = await client.sync_products()
-            await _upsert_products(session, account.id, drafts)
+            await upsert_products(session, account.id, drafts)
         except Exception as exc:  # noqa: BLE001
             sync_error = str(exc)
 
