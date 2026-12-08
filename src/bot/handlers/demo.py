@@ -10,7 +10,7 @@ router = Router(name="demo")
 @router.callback_query(F.data == "demo:show")
 async def cb_demo(callback: CallbackQuery) -> None:
     target = callback.message
-    if target is None:
+    if not isinstance(target, Message):
         await callback.answer()
         return
     await target.answer(format_demo_digest())
@@ -26,24 +26,11 @@ async def cmd_demo(message: Message) -> None:
 
 @router.callback_query(F.data == "demo:excel")
 async def cb_demo_excel(callback: CallbackQuery) -> None:
-    """Phase 2 will attach a real .xlsx sample; stub text for now."""
+    """Phase 2 delivers real template via onboarding; demo keeps a stub."""
     text = (
-        "📥 Пример Excel-файла появится на Фазе 2.\n"
-        "Структура: лист COGS, колонки SKU / Артикул / Название / "
-        "Цена / Себестоимость / Порог маржи."
+        "📥 Пример Excel-файла: подключите магазин — бот пришлёт актуальный "
+        "шаблон COGS со всеми товарами каталога."
     )
-    if callback.message is not None:
-        await callback.message.answer(text, reply_markup=demo_or_connect_kb())
-    await callback.answer()
-
-
-@router.callback_query(F.data == "onboarding:start")
-async def cb_onboarding_stub(callback: CallbackQuery) -> None:
-    """Full FSM lands in Phase 2; acknowledge for now."""
-    text = (
-        "🚀 Подключение магазина — на Фазе 2:\n"
-        "имя → Client-ID → Api-Key (сообщение удалится) → проверка → налог → Excel."
-    )
-    if callback.message is not None:
+    if isinstance(callback.message, Message):
         await callback.message.answer(text, reply_markup=demo_or_connect_kb())
     await callback.answer()

@@ -5,6 +5,10 @@ class OzonProfitGuardError(Exception):
 class OzonApiError(OzonProfitGuardError):
     """Ozon Seller API returned an error response."""
 
+    def __init__(self, message: str, *, status_code: int = 0) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
 
 class OzonAuthError(OzonApiError):
     """Ozon rejected credentials (401/403)."""

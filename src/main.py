@@ -8,7 +8,7 @@ from aiogram.enums import ParseMode
 from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.bot.handlers import demo, start
+from src.bot.handlers import accounts, demo, excel, onboarding, start
 from src.bot.middlewares.db import DbSessionMiddleware
 from src.config import Settings, get_settings
 from src.core.logging import configure_logging
@@ -20,6 +20,9 @@ def build_dispatcher(session_factory: async_sessionmaker[AsyncSession]) -> Dispa
     dp.update.outer_middleware(DbSessionMiddleware(session_factory))
     dp.include_router(start.router)
     dp.include_router(demo.router)
+    dp.include_router(onboarding.router)
+    dp.include_router(accounts.router)
+    dp.include_router(excel.router)
     return dp
 
 
