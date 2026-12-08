@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 from aiogram import F, Router
 from aiogram.filters import Command, CommandStart
 from aiogram.types import CallbackQuery, Message
-from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.bot.keyboards import demo_or_connect_kb, main_menu_kb
@@ -23,28 +23,32 @@ WELCOME_TEXT = (
 
 
 async def upsert_user(session: AsyncSession, tg_user_id: int, username: str | None) -> User:
-    result = await session.execute(select(User).where(User.telegram_id == tg_user_id))
-    user = result.scalar_one_or_none()
     now = datetime.now(UTC)
-    if user is None:
-        user = User(
+    stmt = (
+        pg_insert(User)
+        .values(
             telegram_id=tg_user_id,
             username=username,
             timezone="Europe/Moscow",
             trial_until=now + timedelta(days=TRIAL_DAYS),
             created_at=now,
         )
-        session.add(user)
-    else:
-        if username is not None:
-            user.username = username
+        .on_conflict_do_update(
+            index_elements=[User.telegram_id],
+            set_={"username": username if username is not None else User.username},
+        )
+        .returning(User)
+    )
+    result = await session.execute(stmt)
+    user = result.scalar_one()
     await session.flush()
     return user
 
 
 @router.message(CommandStart())
 async def cmd_start(message: Message, session: AsyncSession) -> None:
-    assert message.from_user is not None
+    if message.from_user is None:
+        return
     await upsert_user(
         session,
         message.from_user.id,
@@ -56,7 +60,9 @@ async def cmd_start(message: Message, session: AsyncSession) -> None:
 
 @router.callback_query(F.data == "menu")
 async def cb_menu(callback: CallbackQuery) -> None:
-    assert callback.message is not None
+    if not isinstance(callback.message, Message):
+        await callback.answer()
+        return
     await callback.message.answer("Главное меню:", reply_markup=main_menu_kb())
     await callback.answer()
 

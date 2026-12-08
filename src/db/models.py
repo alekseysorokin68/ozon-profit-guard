@@ -22,10 +22,6 @@ class Base(DeclarativeBase):
     pass
 
 
-def _utcnow() -> datetime:
-    return datetime.now(tz=None)
-
-
 class User(Base):
     __tablename__ = "users"
     __table_args__ = (UniqueConstraint("telegram_id", name="uq_users_telegram_id"),)
