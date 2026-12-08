@@ -1,0 +1,96 @@
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from aiogram import Bot, Dispatcher
+from aiogram.client.default import DefaultBotProperties
+from aiogram.enums import ParseMode
+from fastapi import FastAPI
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from src.bot.handlers import demo, start
+from src.bot.middlewares.db import DbSessionMiddleware
+from src.config import Settings, get_settings
+from src.core.logging import configure_logging
+from src.db.session import build_engine, build_sessionmaker
+
+
+def build_dispatcher(session_factory: async_sessionmaker[AsyncSession]) -> Dispatcher:
+    dp = Dispatcher()
+    dp.update.outer_middleware(DbSessionMiddleware(session_factory))
+    dp.include_router(start.router)
+    dp.include_router(demo.router)
+    return dp
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    resolved = settings or get_settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        configure_logging(resolved.log_level, json_logs=resolved.is_prod)
+        engine = build_engine(resolved.database_url)
+        session_factory = build_sessionmaker(engine)
+        bot = Bot(
+            token=resolved.bot_token,
+            default=DefaultBotProperties(parse_mode=ParseMode.HTML),
+        )
+        dp = build_dispatcher(session_factory)
+
+        app.state.bot = bot
+        app.state.dp = dp
+        app.state.engine = engine
+        app.state.session_factory = session_factory
+
+        polling_task: asyncio.Task[None] | None = None
+        if resolved.env.lower() != "test":
+            polling_task = asyncio.create_task(dp.start_polling(bot))
+
+        try:
+            yield
+        finally:
+            if polling_task is not None:
+                polling_task.cancel()
+                try:
+                    await polling_task
+                except asyncio.CancelledError:
+                    pass
+            await bot.session.close()
+            await engine.dispose()
+
+    app = FastAPI(title="Ozon Profit Guard", lifespan=lifespan)
+
+    @app.get("/health")
+    async def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    return app
+
+
+async def run_polling() -> None:
+    """Entrypoint: `uv run python -m src.main`."""
+    settings = get_settings()
+    configure_logging(settings.log_level, json_logs=settings.is_prod)
+    engine = build_engine(settings.database_url)
+    session_factory = build_sessionmaker(engine)
+    bot = Bot(
+        token=settings.bot_token,
+        default=DefaultBotProperties(parse_mode=ParseMode.HTML),
+    )
+    dp = build_dispatcher(session_factory)
+    try:
+        await dp.start_polling(bot)
+    finally:
+        await bot.session.close()
+        await engine.dispose()
+
+
+def main() -> None:
+    asyncio.run(run_polling())
+
+
+if __name__ == "__main__":
+    main()
+else:
+    # ASGI entry for uvicorn: `uvicorn src.main:app`
+    app: FastAPI = create_app()
